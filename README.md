@@ -1,37 +1,28 @@
-# NetPulse — Quick Transfer (Temporary PIN Rooms)
+# TRANSFER
 
-A lightweight cross-device **Quick Transfer** app with a dark charcoal & emerald layout and first-letter monogram logos. Every room is **temporary** (`1h`, `6h`, or `24h` default, stored in UTC) and runs **100% on Firebase Firestore** (Spark free-plan compatible — **no Firebase Storage required**).
+I made TRANSFER, a simple lightweight web to send text and files between mobile and laptop using a room PIN — zero-latency opening when WhatsApp is stuck.
 
-## How Rooms & Expiry Work
+**Live:** https://quick-lan-chat.vercel.app
 
-- **Join Room**: opens an existing, non-expired room by its 4–12 character PIN (missing or expired PINs are rejected by Firestore rules and cleaned up).
-- **Create New Room**: generates a 6-digit PIN with temporary expiry (`1h`, `6h`, or `24h` default) using Firestore server timestamps and UTC `expiresAt`.
-- **Real-Time Sync**: active rooms subscribe to `rooms/{pin}` and `rooms/{pin}/items` via Firestore `onSnapshot` so messages and files appear immediately on every open browser/device.
-- **Firestore-Only File Transfers (No Storage Bucket)**:
-  - Small files (up to **700 KB**; executable extensions blocked) are stored as compressed base64 chunks under `rooms/{pin}/items/{itemId}/chunks/{0..4}` (each chunk ≤ 240 KB, well below Firestore's 1 MB document limit).
-  - Raster images larger than 700 KB are automatically compressed in the browser before uploading.
-  - For larger files (videos, big PDFs, archives), paste a Google Drive or temporary `https://` file link right in chat — links render as clickable shortcuts.
-- **Manual Delete & Expiry Cleanup**: deleting an item or room removes its Firestore documents and payload chunks. Expired rooms are blocked immediately by security rules and cleaned up when accessed (for unattended background purging, add a Firestore TTL policy on `expiresAt` or a scheduled Cloud Function in Firebase Console).
+[./screenshot.png]
 
-## Security Rules
+## How I Made It
 
-- `firestore.rules` — denies `/rooms` listing, blocks reads/writes on expired rooms, validates field shapes/types/sizes, enforces `request.time` timestamps, caps expiry at 25 hours, caps Firestore-chunked files at 700 KB (max 5 chunks × 240 KB), and prevents orphaned chunks using `getAfter`/`existsAfter`.
+Built with React, Vite, and TypeScript using a dark charcoal and emerald UI with first-letter monogram logos. Instead of waiting on Firebase Storage billing, rooms sync through **Firebase Firestore** on the Spark free plan:
+- **Join Room & Create New Room**: 4–12 character PINs (6-digit default on create) with temporary UTC expiry (`1h`, `6h`, `24h` default) and manual delete.
+- **Firestore-Only Transfers**: files up to **700 KB** are split into compressed base64 chunks under `rooms/{pin}/items/{itemId}/chunks/{0..4}` (≤ 240 KB each; large raster images auto-compress, and bigger files use clickable `https://` links).
+- **Cleanup & Security**: `firestore.rules` blocks `/rooms` listing and expired room access, enforces field/size checks and 25-hour expiry caps, and cleans up chunks on delete (add a Firestore TTL policy on `expiresAt` for unattended purging).
 
-> **Before broad public deployment**: review and tighten `firestore.rules` (for example, adding Firebase Authentication or App Check if you need stricter abuse protection beyond capability-code PINs).
+## How to Use
 
-## Local Development
+1. Open https://quick-lan-chat.vercel.app on your first device.
+2. Create a room with an expiry window and copy the PIN or room link.
+3. Join on another browser/device to view, download, or delete items.
+4. Run locally with `npm install && npm run dev`, or test with `npx tsx --test src/shared/metrics.test.ts src/shared/runtime.test.ts src/shared/quickTransfer.test.ts src/shared/fileChunks.test.ts`.
+5. Deploy frontend via `netlify.toml` / `public/_redirects` (or Vercel) with `firebase-applet-config.json` configured; tighten auth/App Check rules before broad public use.
 
-```bash
-npm install
-npm run dev
-```
+## Key Parts & Components
 
-## Unit Tests
-
-```bash
-npx tsx --test src/shared/metrics.test.ts src/shared/runtime.test.ts src/shared/quickTransfer.test.ts src/shared/fileChunks.test.ts
-```
-
-## Deploy Frontend on Netlify
-
-`public/_redirects` (`/* /index.html 200`) and `netlify.toml` (`npm run build`, `publish = "dist"`) are already configured. Firebase client configuration lives in `firebase-applet-config.json`.
+- **Frontend UI & Room View**: PIN room switcher, monogram badges, media/file previews, copy/delete actions, and expiry controls.
+- **Chunking & Sync Layer**: `src/shared/fileChunks.ts`, `src/shared/quickTransfer.ts`, `src/shared/runtime.ts`, and `src/shared/metrics.ts`.
+- **Database Rules & Config**: `firestore.rules`, `firebase-applet-config.json`, `netlify.toml`, and `public/_redirects`.
