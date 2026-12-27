@@ -1,0 +1,223 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Safety Net — default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Hardened Primitive Helpers
+    // -------------------------------------------------------------------------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidPin(pin) {
+      return pin is string
+        && pin.size() >= 4
+        && pin.size() <= 12
+        && pin.matches('^[A-Z0-9]+$');
+    }
+
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidChunkId(chunkId) {
+      return chunkId is string
+        && chunkId.size() == 1
+        && chunkId.matches('^[0-4]$');
+    }
+
+    function isValidExpiryPreset(preset) {
+      return preset is string && preset in ['1h', '6h', '24h'];
+    }
+
+    function isValidExpiryWindow(expiresAt, refTime) {
+      return expiresAt is timestamp
+        && expiresAt > refTime
+        && expiresAt <= refTime + duration.value(25, 'h');
+    }
+
+    // -------------------------------------------------------------------------
+    // Validation Blueprints (called on create AND update)
+    // -------------------------------------------------------------------------
+    function isValidRoom(data, pin) {
+      return data.keys().hasAll(['pin', 'name', 'createdAt', 'updatedAt', 'expiresAt', 'expiryPreset', 'pinned'])
+        && data.keys().hasOnly(['pin', 'name', 'createdAt', 'updatedAt', 'expiresAt', 'expiryPreset', 'pinned'])
+        && data.pin is string && data.pin == pin && isValidPin(data.pin)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 40
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && data.expiresAt is timestamp
+        && isValidExpiryPreset(data.expiryPreset)
+        && data.pinned is bool;
+    }
+
+    function isValidFileMeta(file) {
+      return file is map
+        && file.keys().hasAll(['id', 'name', 'size', 'mimeType', 'sha256', 'category', 'storageMode', 'chunkCount', 'url'])
+        && file.keys().hasOnly(['id', 'name', 'size', 'mimeType', 'sha256', 'category', 'storageMode', 'chunkCount', 'url'])
+        && isValidId(file.id)
+        && file.name is string && file.name.size() >= 1 && file.name.size() <= 120
+        && file.mimeType is string && file.mimeType.size() >= 1 && file.mimeType.size() <= 120
+        && file.sha256 is string && file.sha256.size() <= 64
+        && file.category is string && file.category in ['pdf', 'image', 'video', 'audio', 'document']
+        && file.storageMode is string && file.storageMode in ['firestore', 'link']
+        && file.chunkCount is int
+        && file.size is int
+        && file.url is string
+        && (
+          (file.storageMode == 'firestore'
+            && file.size >= 1 && file.size <= 716800
+            && file.chunkCount >= 1 && file.chunkCount <= 5
+            && file.url.size() == 0)
+          ||
+          (file.storageMode == 'link'
+            && file.size >= 0 && file.size <= 2147483647
+            && file.chunkCount == 0
+            && file.url.size() >= 8 && file.url.size() <= 2048
+            && file.url.matches('^https://.*'))
+        );
+    }
+
+    function isValidItem(data, pin) {
+      return data.keys().hasAll(['id', 'pin', 'kind', 'senderDeviceId', 'senderLabel', 'createdAt'])
+        && data.keys().hasOnly(['id', 'pin', 'kind', 'senderDeviceId', 'senderLabel', 'text', 'file', 'createdAt'])
+        && isValidId(data.id)
+        && data.pin is string && data.pin == pin && isValidPin(data.pin)
+        && data.kind is string && data.kind in ['text', 'file']
+        && data.senderDeviceId is string && data.senderDeviceId.size() >= 1 && data.senderDeviceId.size() <= 64
+        && data.senderLabel is string && data.senderLabel.size() >= 1 && data.senderLabel.size() <= 32
+        && data.createdAt is timestamp
+        && (
+          (data.kind == 'text'
+            && ('text' in data)
+            && !('file' in data)
+            && data.text is string
+            && data.text.size() >= 1
+            && data.text.size() <= 20000)
+          ||
+          (data.kind == 'file'
+            && ('file' in data)
+            && !('text' in data)
+            && isValidFileMeta(data.file))
+        );
+    }
+
+    function isValidChunk(data, chunkId) {
+      return data.keys().hasAll(['index', 'data'])
+        && data.keys().hasOnly(['index', 'data'])
+        && data.index is int
+        && data.index >= 0 && data.index <= 4
+        && string(data.index) == chunkId
+        && data.data is string
+        && data.data.size() >= 1 && data.data.size() <= 240000;
+    }
+
+    function isParentRoomActive(pin) {
+      return exists(/databases/$(database)/documents/rooms/$(pin))
+        && get(/databases/$(database)/documents/rooms/$(pin)).data.expiresAt > request.time;
+    }
+
+    function isParentChunkItemValid(pin, itemId, chunkIndex) {
+      let itemPath = /databases/$(database)/documents/rooms/$(pin)/items/$(itemId);
+      return existsAfter(itemPath)
+        && getAfter(itemPath).data.kind == 'file'
+        && getAfter(itemPath).data.file.storageMode == 'firestore'
+        && chunkIndex < getAfter(itemPath).data.file.chunkCount;
+    }
+
+    // -------------------------------------------------------------------------
+    // /rooms/{pin} — temporary capability-code rooms (NO list allowed!)
+    // -------------------------------------------------------------------------
+    match /rooms/{pin} {
+      allow get: if isValidPin(pin) && (resource == null || existing().expiresAt > request.time);
+      allow list: if false;
+
+      allow create: if isValidPin(pin)
+        && isValidRoom(incoming(), pin)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isValidExpiryWindow(incoming().expiresAt, request.time)
+        && incoming().pinned == false;
+
+      allow update: if isValidPin(pin)
+        && isValidRoom(incoming(), pin)
+        && existing().expiresAt > request.time
+        && incoming().pin == existing().pin
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['pinned', 'updatedAt'])
+          || (
+            incoming().diff(existing()).affectedKeys().hasOnly(['expiryPreset', 'expiresAt', 'updatedAt'])
+            && isValidExpiryWindow(incoming().expiresAt, request.time)
+          )
+          || incoming().diff(existing()).affectedKeys().hasOnly(['updatedAt'])
+        );
+
+      allow delete: if isValidPin(pin);
+
+      // -----------------------------------------------------------------------
+      // /rooms/{pin}/items/{itemId} — immutable messages & compact file meta
+      // -----------------------------------------------------------------------
+      match /items/{itemId} {
+        allow get: if isValidPin(pin)
+          && isValidId(itemId)
+          && isParentRoomActive(pin);
+
+        allow list: if isValidPin(pin)
+          && isParentRoomActive(pin);
+
+        allow create: if isValidPin(pin)
+          && isValidId(itemId)
+          && isValidItem(incoming(), pin)
+          && incoming().id == itemId
+          && incoming().createdAt == request.time
+          && isParentRoomActive(pin);
+
+        allow update: if false;
+
+        allow delete: if isValidPin(pin) && isValidId(itemId);
+
+        // ---------------------------------------------------------------------
+        // /rooms/{pin}/items/{itemId}/chunks/{chunkId} — base64 payload slices
+        // ---------------------------------------------------------------------
+        match /chunks/{chunkId} {
+          allow get: if isValidPin(pin)
+            && isValidId(itemId)
+            && isValidChunkId(chunkId)
+            && isParentRoomActive(pin);
+
+          allow list: if isValidPin(pin)
+            && isValidId(itemId)
+            && isParentRoomActive(pin);
+
+          allow create: if isValidPin(pin)
+            && isValidId(itemId)
+            && isValidChunkId(chunkId)
+            && isValidChunk(incoming(), chunkId)
+            && isParentRoomActive(pin)
+            && isParentChunkItemValid(pin, itemId, incoming().index);
+
+          allow update: if false;
+
+          allow delete: if isValidPin(pin)
+            && isValidId(itemId)
+            && isValidChunkId(chunkId);
+        }
+      }
+    }
+  }
+}

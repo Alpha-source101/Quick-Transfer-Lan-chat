@@ -1,0 +1,178 @@
+{
+  "entities": {
+    "Room": {
+      "title": "TransferRoom",
+      "description": "A temporary cross-device Quick Transfer room keyed by a 4-12 character uppercase alphanumeric PIN with UTC server-verified expiry.",
+      "type": "object",
+      "properties": {
+        "pin": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 12,
+          "pattern": "^[A-Z0-9]+$",
+          "description": "Room PIN code matching the document ID."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Optional human-readable room label."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Firestore Timestamp (UTC) set via serverTimestamp() on creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Firestore Timestamp (UTC) set via serverTimestamp() on every mutation."
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Firestore Timestamp (UTC) defining room expiry (max 24h from creation/update)."
+        },
+        "expiryPreset": {
+          "type": "string",
+          "enum": ["1h", "6h", "24h"],
+          "description": "Temporary expiry preset; permanent/never is forbidden."
+        },
+        "pinned": {
+          "type": "boolean",
+          "description": "Whether the room is pinned to the top of the room list."
+        }
+      },
+      "required": ["pin", "name", "createdAt", "updatedAt", "expiresAt", "expiryPreset", "pinned"]
+    },
+    "FileMeta": {
+      "title": "TransferFileMeta",
+      "description": "Metadata for a file stored as compressed base64 chunks in Firestore (<= 700 KB) or an external HTTPS file/Drive link.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "size": {
+          "type": "integer",
+          "description": "Byte size of the stored file (1..716800 for Firestore-chunked files; 0..2147483647 for external HTTPS links)."
+        },
+        "mimeType": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "sha256": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "category": {
+          "type": "string",
+          "enum": ["pdf", "image", "video", "audio", "document"]
+        },
+        "storageMode": {
+          "type": "string",
+          "enum": ["firestore", "link"],
+          "description": "Where the file payload lives: chunked in Firestore subcollection or external HTTPS link."
+        },
+        "chunkCount": {
+          "type": "integer",
+          "description": "Number of base64 chunk documents under chunks/ (1..5 for firestore mode, 0 for link mode)."
+        },
+        "url": {
+          "type": "string",
+          "maxLength": 2048,
+          "description": "Empty string for firestore mode (reassembled into a blob URL client-side), or https:// URL for link mode."
+        }
+      },
+      "required": ["id", "name", "size", "mimeType", "sha256", "category", "storageMode", "chunkCount", "url"]
+    },
+    "FileChunk": {
+      "title": "TransferFileChunk",
+      "description": "One base64-encoded chunk of a Firestore-stored file attachment (max 240 KB per chunk document).",
+      "type": "object",
+      "properties": {
+        "index": {
+          "type": "integer",
+          "description": "Zero-based chunk index (0..4) matching the document ID."
+        },
+        "data": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240000,
+          "description": "Base64-encoded slice of the file payload."
+        }
+      },
+      "required": ["index", "data"]
+    },
+    "TransferItem": {
+      "title": "TransferItem",
+      "description": "An immutable text snippet or file entry inside a temporary PIN room.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "pin": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 12,
+          "pattern": "^[A-Z0-9]+$"
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["text", "file"]
+        },
+        "senderDeviceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "senderLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20000
+        },
+        "file": {
+          "$ref": "#/entities/FileMeta"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Firestore Timestamp (UTC) set via serverTimestamp() on creation."
+        }
+      },
+      "required": ["id", "pin", "kind", "senderDeviceId", "senderLabel", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/rooms/{pin}": {
+      "schema": { "$ref": "Room" },
+      "description": "Temporary PIN room metadata keyed by uppercase alphanumeric PIN (4-12 chars). Listing is forbidden to prevent enumeration."
+    },
+    "/rooms/{pin}/items/{itemId}": {
+      "schema": { "$ref": "TransferItem" },
+      "description": "Immutable messages and compact file metadata belonging to an active, non-expired room."
+    },
+    "/rooms/{pin}/items/{itemId}/chunks/{chunkId}": {
+      "schema": { "$ref": "FileChunk" },
+      "description": "Immutable base64 file payload chunks (<= 240 KB each, max 5 chunks per 700 KB file) for Firestore-only storage."
+    }
+  }
+}

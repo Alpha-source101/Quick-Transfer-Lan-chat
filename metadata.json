@@ -1,0 +1,6 @@
+{
+  "name": "NetPulse — LAN Chat & Communication System",
+  "description": "Multithreaded Python TCP/UDP LAN chat and communication system with group rooms, private messaging, SHA-256 file sharing, voice/video UDP simulation, and live RTT/throughput/packet-loss diagnostics.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
