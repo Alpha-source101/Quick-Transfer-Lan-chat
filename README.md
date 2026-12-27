@@ -4,7 +4,7 @@ I made TRANSFER, a simple lightweight web to send text and files between mobile 
 
 **Live:** https://quick-lan-chat.vercel.app
 
-[./screenshot.png]
+[https://github.com/Alpha-source101/Quick-Transfer-Lan-chat/blob/75d0534148be0636d0d3be4db0293c2b4132120e/screenshot.png?raw=true]
 
 ## How I Made It
 
